@@ -1,154 +1,297 @@
-// 获取页面元素
-const statusDiv = document.getElementById('status');
-const statusTextDiv = document.getElementById('statusText');
-const extractBtn = document.getElementById('extractBtn');
-const generateBtn = document.getElementById('openGeneratorBtn');
-const previewDiv = document.getElementById('contentPreview');
-const viewContentBtn = document.getElementById('viewContentBtn');
-const clearBtn = document.getElementById('clearBtn');
+(function() {
+  'use strict';
 
-// 绑定事件
-extractBtn.addEventListener('click', extractContent);
-generateBtn.addEventListener('click', generateCard);
-if (viewContentBtn) viewContentBtn.addEventListener('click', togglePreview);
-if (clearBtn) clearBtn.addEventListener('click', clearContent);
+  const STORAGE_KEY_SINGLE = 'zhihuContent';
+  const STORAGE_KEY_BATCH = 'zhihuBatchContent';
+  const STORAGE_KEY_QUESTION = 'zhihuQuestionInfo';
 
-// 检查当前页面是否为知乎回答页面
-function checkCurrentPage() {
-    chrome.tabs.query({active: true, currentWindow: true}, function(tabs) {
-        const currentTab = tabs[0];
-        
-        if (!currentTab.url.includes('zhihu.com')) {
-            statusDiv.className = 'status error';
-            statusTextDiv.textContent = '❌ 请在知乎回答页面使用此扩展';
-            extractBtn.disabled = true;
-            return;
-        }
-        
-        // 检查是否为回答页面
-        chrome.tabs.sendMessage(currentTab.id, {action: 'checkPage'}, function(response) {
-            if (chrome.runtime.lastError) {
-                statusDiv.className = 'status error';
-                statusTextDiv.textContent = '❌ 页面未完全加载，请刷新后重试';
-                extractBtn.disabled = true;
-                return;
-            }
-            
-            if (response && response.isZhihuAnswer) {
-                statusDiv.className = 'status success';
-                statusTextDiv.textContent = '✅ 检测到知乎回答页面，可以提取内容';
-                extractBtn.disabled = false;
-            } else {
-                statusDiv.className = 'status warning';
-                statusTextDiv.textContent = '⚠️ 请打开具体的知乎回答页面';
-                extractBtn.disabled = true;
-            }
-        });
-    });
-}
+  let currentPageInfo = null;
 
-// 提取内容
-function extractContent() {
-    statusDiv.className = 'status';
-    statusTextDiv.innerHTML = '⏳ 正在提取内容...';
-    extractBtn.disabled = true;
-    
-    chrome.tabs.query({active: true, currentWindow: true}, function(tabs) {
-        const currentTab = tabs[0];
-        
-        chrome.tabs.sendMessage(currentTab.id, {action: 'extractContent'}, function(response) {
-            if (chrome.runtime.lastError) {
-                statusDiv.className = 'status error';
-                statusTextDiv.textContent = '❌ 提取失败，请刷新页面后重试';
-                extractBtn.disabled = false;
-                return;
-            }
-            
-            if (response && !response.error) {
-                // 保存到本地存储
-                chrome.storage.local.set({zhihuContent: response}, function() {
-                    statusDiv.className = 'status success';
-                    statusTextDiv.textContent = '✅ 内容提取成功！';
-                    generateBtn.disabled = false;
-                    
-                    // 显示预览和相关按钮
-                    showPreview(response);
-                    if (viewContentBtn) viewContentBtn.classList.remove('hidden');
-                    if (clearBtn) clearBtn.classList.remove('hidden');
-                });
-            } else {
-                statusDiv.className = 'status error';
-                statusTextDiv.textContent = `❌ ${response?.error || '提取失败'}`;
-            }
-            
-            extractBtn.disabled = false;
-        });
-    });
-}
+  const statusDiv = document.getElementById('status');
+  const statusTextDiv = document.getElementById('statusText');
+  const extractBtn = document.getElementById('extractBtn');
+  const extractAllBtn = document.getElementById('extractAllBtn');
+  const generateBtn = document.getElementById('openGeneratorBtn');
+  const settingsBtn = document.getElementById('openSettingsBtn');
+  const previewDiv = document.getElementById('contentPreview');
+  const viewContentBtn = document.getElementById('viewContentBtn');
+  const clearBtn = document.getElementById('clearBtn');
+  const loading = document.getElementById('loading');
+  const loadingAll = document.getElementById('loadingAll');
+  const extractText = document.getElementById('extractText');
+  const extractAllText = document.getElementById('extractAllText');
 
-// 显示预览
-function showPreview(content) {
-    document.getElementById('previewTitle').textContent = content.questionTitle || '未获取到标题';
-    document.getElementById('previewAuthor').textContent = `${content.authorName || '未知'} - ${content.authorDesc || '无描述'}`;
-    document.getElementById('previewContent').textContent = content.answerContent 
-        ? (content.answerContent.length > 100 
-            ? content.answerContent.substring(0, 100) + '...' 
-            : content.answerContent)
-        : '未获取到内容';
-    document.getElementById('previewLikes').textContent = content.likeCount || '0';
-    
-    previewDiv.classList.remove('hidden');
-}
+  function setupGlobalErrorHandling() {
+    window.onerror = function(message, source, lineno, colno, error) {
+      console.error('Popup 全局错误:', { message, source, lineno, colno, error });
+      showError('发生错误: ' + message);
+      return true;
+    };
+  }
 
-// 生成卡片
-function generateCard() {
-    chrome.storage.local.get(['zhihuContent'], function(result) {
-        if (result.zhihuContent) {
-            // 打开生成器页面
-            const generatorUrl = chrome.runtime.getURL('generator.html');
-            chrome.tabs.create({url: generatorUrl});
-        } else {
-            statusDiv.innerHTML = '<span class="error">❌ 请先提取内容</span>';
-        }
-    });
-}
-
-// 切换预览显示
-function togglePreview() {
-    previewDiv.classList.toggle('hidden');
-    if (viewContentBtn) {
-        viewContentBtn.textContent = previewDiv.classList.contains('hidden') 
-            ? '👀 查看提取的内容' 
-            : '🙈 隐藏内容预览';
+  function showError(message) {
+    if (statusDiv) {
+      statusDiv.className = 'status error';
+      statusTextDiv.textContent = '❌ ' + message;
     }
-}
+  }
 
-// 清除存储的内容
-function clearContent() {
-    chrome.storage.local.remove(['zhihuContent'], function() {
-        if (viewContentBtn) viewContentBtn.classList.add('hidden');
-        if (clearBtn) clearBtn.classList.add('hidden');
-        previewDiv.classList.add('hidden');
+  function showSuccess(message) {
+    if (statusDiv) {
+      statusDiv.className = 'status success';
+      statusTextDiv.textContent = '✅ ' + message;
+    }
+  }
+
+  function showWarning(message) {
+    if (statusDiv) {
+      statusDiv.className = 'status warning';
+      statusTextDiv.textContent = '⚠️ ' + message;
+    }
+  }
+
+  function showLoading(message) {
+    if (statusDiv) {
+      statusDiv.className = 'status';
+      statusTextDiv.textContent = '⏳ ' + message;
+    }
+  }
+
+  function setButtonLoading(button, isLoading) {
+    if (!button) return;
+    
+    if (isLoading) {
+      button.disabled = true;
+      if (loading && button === extractBtn) loading.classList.remove('hidden');
+      if (loadingAll && button === extractAllBtn) loadingAll.classList.remove('hidden');
+    } else {
+      button.disabled = false;
+      if (loading) loading.classList.add('hidden');
+      if (loadingAll) loadingAll.classList.add('hidden');
+    }
+  }
+
+  function checkCurrentPage() {
+    chrome.tabs.query({ active: true, currentWindow: true }, function(tabs) {
+      const currentTab = tabs[0];
+      
+      if (!currentTab.url || !currentTab.url.includes('zhihu.com')) {
+        showError('请在知乎回答页面使用此扩展');
+        extractBtn.disabled = true;
+        if (extractAllBtn) extractAllBtn.classList.add('hidden');
+        return;
+      }
+      
+      chrome.tabs.sendMessage(currentTab.id, { action: 'checkPage' }, function(response) {
+        if (chrome.runtime.lastError) {
+          showError('页面未完全加载，请刷新后重试');
+          extractBtn.disabled = true;
+          if (extractAllBtn) extractAllBtn.classList.add('hidden');
+          return;
+        }
         
-        statusDiv.className = 'status success';
-        statusTextDiv.textContent = '✅ 已清除存储的内容';
+        currentPageInfo = response;
         
-        generateBtn.disabled = true;
+        if (response && response.isZhihuPage) {
+          if (response.isQuestionPage && !response.isAnswerPage) {
+            showSuccess('检测到知乎问题页面，可批量提取回答');
+            extractBtn.disabled = false;
+            if (extractAllBtn) {
+              extractAllBtn.classList.remove('hidden');
+              extractAllBtn.disabled = false;
+            }
+          } else if (response.isAnswerPage || response.isArticlePage) {
+            showSuccess('检测到知乎回答/文章页面');
+            extractBtn.disabled = false;
+            if (extractAllBtn) extractAllBtn.classList.add('hidden');
+          } else {
+            showWarning('请打开具体的知乎回答或问题页面');
+            extractBtn.disabled = true;
+            if (extractAllBtn) extractAllBtn.classList.add('hidden');
+          }
+        } else {
+          showWarning('请在知乎回答/问题页面使用此扩展');
+          extractBtn.disabled = true;
+          if (extractAllBtn) extractAllBtn.classList.add('hidden');
+        }
+      });
     });
-}
+  }
 
-// 页面加载时检查当前页面
-document.addEventListener('DOMContentLoaded', function() {
-    // 先检查是否有已保存的内容
-    chrome.storage.local.get(['zhihuContent'], function(result) {
-        if (result.zhihuContent) {
-            generateBtn.disabled = false;
-            showPreview(result.zhihuContent);
+  function extractContent() {
+    showLoading('正在提取内容...');
+    setButtonLoading(extractBtn, true);
+    if (extractText) extractText.textContent = '提取中...';
+    
+    chrome.tabs.query({ active: true, currentWindow: true }, function(tabs) {
+      const currentTab = tabs[0];
+      
+      chrome.tabs.sendMessage(currentTab.id, { action: 'extractContent' }, function(response) {
+        setButtonLoading(extractBtn, false);
+        if (extractText) extractText.textContent = '提取当前页面内容';
+        
+        if (chrome.runtime.lastError) {
+          showError('提取失败，请刷新页面后重试');
+          return;
+        }
+        
+        if (response && !response.error) {
+          chrome.storage.local.set({ [STORAGE_KEY_SINGLE]: response }, function() {
+            showSuccess('内容提取成功！');
+            
+            showPreview(response);
             if (viewContentBtn) viewContentBtn.classList.remove('hidden');
             if (clearBtn) clearBtn.classList.remove('hidden');
+          });
+        } else {
+          showError(response?.message || '提取失败');
         }
+      });
     });
+  }
+
+  function extractAllAnswers() {
+    showLoading('正在批量提取回答...');
+    setButtonLoading(extractAllBtn, true);
+    if (extractAllText) extractAllText.textContent = '提取中...';
     
-    // 然后检查当前页面
+    chrome.tabs.query({ active: true, currentWindow: true }, function(tabs) {
+      const currentTab = tabs[0];
+      
+      chrome.tabs.sendMessage(currentTab.id, { action: 'extractAllAnswers' }, function(response) {
+        setButtonLoading(extractAllBtn, false);
+        if (extractAllText) extractAllText.textContent = '📦 批量提取所有回答';
+        
+        if (chrome.runtime.lastError) {
+          showError('批量提取失败，请刷新页面后重试');
+          return;
+        }
+        
+        if (response && response.success && response.answers && response.answers.length > 0) {
+          const saveData = {
+            [STORAGE_KEY_BATCH]: response.answers,
+            [STORAGE_KEY_QUESTION]: response.questionInfo || null
+          };
+          
+          chrome.storage.local.set(saveData, function() {
+            showSuccess(`成功提取 ${response.answers.length} 个回答！`);
+            
+            if (viewContentBtn) viewContentBtn.classList.remove('hidden');
+            if (clearBtn) clearBtn.classList.remove('hidden');
+          });
+        } else {
+          showError(response?.message || '没有找到可提取的回答');
+        }
+      });
+    });
+  }
+
+  function showPreview(content) {
+    const previewTitle = document.getElementById('previewTitle');
+    const previewAuthor = document.getElementById('previewAuthor');
+    const previewContent = document.getElementById('previewContent');
+    const previewLikes = document.getElementById('previewLikes');
+    
+    if (previewTitle) previewTitle.textContent = content.questionTitle || '未获取到标题';
+    if (previewAuthor) previewAuthor.textContent = `${content.authorName || '未知'} - ${content.authorDesc || '无描述'}`;
+    
+    if (previewContent) {
+      const text = content.answerPlainText || content.answerContent || '';
+      previewContent.textContent = text.length > 100 ? text.substring(0, 100) + '...' : text;
+    }
+    
+    if (previewLikes) previewLikes.textContent = content.likeCount || '0';
+    
+    if (previewDiv) previewDiv.classList.remove('hidden');
+  }
+
+  function generateCard() {
+    chrome.storage.local.get([STORAGE_KEY_SINGLE, STORAGE_KEY_BATCH], function(result) {
+      if (result[STORAGE_KEY_SINGLE] || (result[STORAGE_KEY_BATCH] && result[STORAGE_KEY_BATCH].length > 0)) {
+        const generatorUrl = chrome.runtime.getURL('generator.html');
+        chrome.tabs.create({ url: generatorUrl });
+      } else {
+        showWarning('请先提取内容');
+      }
+    });
+  }
+
+  function openSettings() {
+    chrome.runtime.openOptionsPage();
+  }
+
+  function togglePreview() {
+    if (previewDiv) previewDiv.classList.toggle('hidden');
+    if (viewContentBtn) {
+      viewContentBtn.textContent = previewDiv.classList.contains('hidden') 
+        ? '👀 查看提取的内容' 
+        : '🙈 隐藏内容预览';
+    }
+  }
+
+  function clearContent() {
+    if (confirm('确定要清除所有存储的内容吗？')) {
+      chrome.storage.local.remove([STORAGE_KEY_SINGLE, STORAGE_KEY_BATCH, STORAGE_KEY_QUESTION], function() {
+        if (viewContentBtn) viewContentBtn.classList.add('hidden');
+        if (clearBtn) clearBtn.classList.add('hidden');
+        if (previewDiv) previewDiv.classList.add('hidden');
+        
+        showSuccess('已清除存储的内容');
+      });
+    }
+  }
+
+  function checkStoredContent() {
+    chrome.storage.local.get([STORAGE_KEY_SINGLE, STORAGE_KEY_BATCH], function(result) {
+      if (result[STORAGE_KEY_SINGLE]) {
+        showPreview(result[STORAGE_KEY_SINGLE]);
+        if (viewContentBtn) viewContentBtn.classList.remove('hidden');
+        if (clearBtn) clearBtn.classList.remove('hidden');
+      } else if (result[STORAGE_KEY_BATCH] && result[STORAGE_KEY_BATCH].length > 0) {
+        if (viewContentBtn) viewContentBtn.classList.remove('hidden');
+        if (clearBtn) clearBtn.classList.remove('hidden');
+        
+        const firstAnswer = result[STORAGE_KEY_BATCH][0];
+        if (firstAnswer) {
+          showPreview(firstAnswer);
+        }
+      }
+    });
+  }
+
+  function setupEventListeners() {
+    if (extractBtn) {
+      extractBtn.addEventListener('click', extractContent);
+    }
+    
+    if (extractAllBtn) {
+      extractAllBtn.addEventListener('click', extractAllAnswers);
+    }
+    
+    if (generateBtn) {
+      generateBtn.addEventListener('click', generateCard);
+    }
+    
+    if (settingsBtn) {
+      settingsBtn.addEventListener('click', openSettings);
+    }
+    
+    if (viewContentBtn) {
+      viewContentBtn.addEventListener('click', togglePreview);
+    }
+    
+    if (clearBtn) {
+      clearBtn.addEventListener('click', clearContent);
+    }
+  }
+
+  function init() {
+    setupGlobalErrorHandling();
+    setupEventListeners();
+    checkStoredContent();
     checkCurrentPage();
-});
+  }
+
+  document.addEventListener('DOMContentLoaded', init);
+
+})();

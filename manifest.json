@@ -1,26 +1,57 @@
 {
   "manifest_version": 3,
   "name": "知乎回答卡片生成器助手",
-  "version": "1.0.0",
-  "description": "一键提取知乎回答内容并生成精美卡片",
+  "version": "2.0.0",
+  "description": "一键提取知乎回答内容并生成精美卡片，支持批量提取、自定义主题、多格式导出",
   "permissions": [
     "activeTab",
-    "storage"
+    "storage",
+    "scripting",
+    "tabs",
+    "contextMenus",
+    "downloads"
   ],
   "host_permissions": [
-    "https://www.zhihu.com/*"
+    "https://*.zhihu.com/*",
+    "https://pic1.zhimg.com/*",
+    "https://pic2.zhimg.com/*",
+    "https://pic3.zhimg.com/*",
+    "https://pic4.zhimg.com/*"
   ],
+  "background": {
+    "service_worker": "background.js"
+  },
   "content_scripts": [{
-    "matches": ["https://www.zhihu.com/question/*/answer/*", "https://www.zhihu.com/answer/*"],
-    "js": ["content.js"]
+    "matches": [
+      "https://www.zhihu.com/question/*/answer/*",
+      "https://www.zhihu.com/answer/*",
+      "https://www.zhihu.com/question/*",
+      "https://zhuanlan.zhihu.com/p/*"
+    ],
+    "js": ["content.js"],
+    "css": ["content.css"],
+    "run_at": "document_idle"
   }],
   "action": {
     "default_popup": "popup.html",
-    "default_title": "知乎回答卡片生成器"
+    "default_title": "知乎回答卡片生成器",
+    "default_icon": {
+      "16": "icon.svg",
+      "48": "icon.svg",
+      "128": "icon.svg"
+    }
   },
+  "options_page": "options.html",
   "web_accessible_resources": [
     {
-      "resources": ["generator.html"],
+      "resources": [
+        "generator.html",
+        "generator.js",
+        "options.html",
+        "options.js",
+        "utils.js",
+        "config.js"
+      ],
       "matches": ["<all_urls>"]
     }
   ],
@@ -28,5 +59,6 @@
     "16": "icon.svg",
     "48": "icon.svg",
     "128": "icon.svg"
-  }
+  },
+  "minimum_chrome_version": "92"
 }
